@@ -46,8 +46,8 @@ export function isTransientError(error: unknown): boolean {
  * GitHub returns `GraphqlResponseError` with `errors[].type === "UNPROCESSABLE"`
  * and a human-readable message containing "not enabled" when
  * `disablePullRequestAutoMerge` is called on a PR that has no active auto-merge.
- * The type identifier ("PullRequestAutoMergeNotEnabled") lives in `errors[].type`
- * and does NOT appear in `.message`, so string-matching `.message` silently fails.
+ * "UNPROCESSABLE" is a generic type shared across mutation failures, so a message
+ * regex (/not enabled/i) is used as a second discriminant to narrow to this case.
  *
  * Uses duck-typing on `.name` rather than `instanceof GraphqlResponseError`
  * because the project has two installed versions of `@octokit/graphql` (root 7.1.1
