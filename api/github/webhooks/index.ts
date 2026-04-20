@@ -928,9 +928,11 @@ export function app(probotApp: Probot): void {
   });
 
   /**
-   * Handle individual check run completion — re-evaluate merge-readiness and retry queued squash.
-   * Catches granular CI updates that check_suite.completed may not cover
-   * (e.g., individual required checks completing at different times).
+   * Handle individual check run completion — re-evaluate merge-readiness on failure,
+   * and retry queued squash. Merge-readiness evaluation is skipped for passing conclusions
+   * (success/neutral/skipped) to avoid label flapping when checks complete one-by-one;
+   * check_suite.completed handles the definitive final evaluation when the full suite passes.
+   * Failing conclusions trigger immediate evaluation so hivemoot:merge-ready is removed fast.
    */
   probotApp.on("check_run.completed", async (context) => {
     const { pull_requests } = context.payload.check_run;
@@ -938,6 +940,11 @@ export function app(probotApp: Probot): void {
 
     const { owner, repo, fullName } = getRepoContext(context.payload.repository);
     const headSha = context.payload.check_run.head_sha;
+    // Passing conclusions don't need immediate merge-readiness evaluation — other checks may
+    // still be running, so isCIPassing() would return false and remove the label prematurely.
+    // check_suite.completed fires once the full suite finishes and handles the positive case.
+    const PASSING_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
+    const skipMergeReadiness = PASSING_CONCLUSIONS.has(context.payload.check_run.conclusion ?? "");
 
     try {
       const appId = getAppId();
@@ -954,17 +961,19 @@ export function app(probotApp: Probot): void {
       for (const pr of pull_requests) {
         try {
           const prRef = { owner, repo, prNumber: pr.number };
-          context.log.info(`Evaluating merge-readiness for PR #${pr.number} after check_run in ${fullName}`);
           const currentLabels = await prs.getLabels({ owner, repo, prNumber: pr.number });
-          await evaluateMergeReadiness({
-            prs,
-            ref: prRef,
-            config: repoConfig.governance.pr.mergeReady,
-            trustedReviewers: repoConfig.governance.pr.trustedReviewers,
-            currentLabels,
-            headSha,
-            log: context.log,
-          });
+          if (!skipMergeReadiness) {
+            context.log.info(`Evaluating merge-readiness for PR #${pr.number} after check_run in ${fullName}`);
+            await evaluateMergeReadiness({
+              prs,
+              ref: prRef,
+              config: repoConfig.governance.pr.mergeReady,
+              trustedReviewers: repoConfig.governance.pr.trustedReviewers,
+              currentLabels,
+              headSha,
+              log: context.log,
+            });
+          }
           // CheckRunPullRequest omits draft and mergeable; fetch from REST so the
           // automerge gates can fire correctly on CI completion events.
           let prDraft: boolean | undefined;

@@ -106,10 +106,17 @@ function createCheckContext(options?: {
   event: "check_suite.completed" | "check_run.completed";
   headSha?: string;
   pullRequests?: Array<{ number: number }>;
+  conclusion?: string;
 }) {
   const event = options?.event ?? "check_suite.completed";
   const headSha = options?.headSha ?? "abc123";
   const pullRequests = options?.pullRequests ?? [];
+  const conclusion = options?.conclusion ?? "failure";
+
+  const checkPayload =
+    event === "check_suite.completed"
+      ? { head_sha: headSha, pull_requests: pullRequests }
+      : { head_sha: headSha, pull_requests: pullRequests, conclusion };
 
   return {
     payload: {
@@ -118,10 +125,7 @@ function createCheckContext(options?: {
         name: "hivemoot-bot",
         full_name: "hivemoot/hivemoot-bot",
       },
-      [event === "check_suite.completed" ? "check_suite" : "check_run"]: {
-        head_sha: headSha,
-        pull_requests: pullRequests,
-      },
+      [event === "check_suite.completed" ? "check_suite" : "check_run"]: checkPayload,
     },
     log: {
       info: vi.fn(),
@@ -395,6 +399,79 @@ describe("status webhook handler", () => {
         issueLabels: [{ name: "hivemoot:candidate" }, { name: "hivemoot:squash-queued" }],
         isPullRequest: true,
       }),
+      "run-sha"
+    );
+  });
+
+  it.each(["success", "neutral", "skipped"])(
+    "skips merge-readiness evaluation on passing check_run conclusion: %s",
+    async (conclusion) => {
+      const { handlers } = createWebhookHarness();
+      const handler = handlers.get("check_run.completed");
+      expect(handler).toBeDefined();
+
+      const context = createCheckContext({
+        event: "check_run.completed",
+        headSha: "run-sha",
+        pullRequests: [{ number: 42 }],
+        conclusion,
+      });
+
+      await handler!(context);
+
+      expect(mocks.evaluateMergeReadiness).not.toHaveBeenCalled();
+    }
+  );
+
+  it.each(["failure", "cancelled", "timed_out", "action_required", "stale"])(
+    "evaluates merge-readiness immediately on failing check_run conclusion: %s",
+    async (conclusion) => {
+      const { handlers } = createWebhookHarness();
+      const handler = handlers.get("check_run.completed");
+      expect(handler).toBeDefined();
+
+      const context = createCheckContext({
+        event: "check_run.completed",
+        headSha: "run-sha",
+        pullRequests: [{ number: 42 }],
+        conclusion,
+      });
+
+      await handler!(context);
+
+      expect(mocks.evaluateMergeReadiness).toHaveBeenCalledOnce();
+      expect(mocks.evaluateMergeReadiness).toHaveBeenCalledWith(
+        expect.objectContaining({
+          ref: { owner: "hivemoot", repo: "hivemoot-bot", prNumber: 42 },
+          headSha: "run-sha",
+        })
+      );
+    }
+  );
+
+  it("retries queued squash on passing check_run conclusion even though merge-readiness is skipped", async () => {
+    const { handlers } = createWebhookHarness();
+    const handler = handlers.get("check_run.completed");
+    expect(handler).toBeDefined();
+
+    const getLabels = vi
+      .fn()
+      .mockResolvedValueOnce(["hivemoot:candidate", "hivemoot:squash-queued"]);
+    mocks.createPROperations.mockReturnValue({ getLabels });
+
+    const context = createCheckContext({
+      event: "check_run.completed",
+      headSha: "run-sha",
+      pullRequests: [{ number: 55 }],
+      conclusion: "success",
+    });
+
+    await handler!(context);
+
+    expect(mocks.evaluateMergeReadiness).not.toHaveBeenCalled();
+    expect(mocks.retryQueuedSquash).toHaveBeenCalledOnce();
+    expect(mocks.retryQueuedSquash).toHaveBeenCalledWith(
+      expect.objectContaining({ issueNumber: 55, isPullRequest: true }),
       "run-sha"
     );
   });
