@@ -70,6 +70,7 @@ interface RepoPayload {
   full_name: string;
 }
 const PR_OPENED_LINK_RETRY_DELAY_MS = 2000;
+const CHECK_RUN_PASSING_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
 
 // ─────────────────────────────────────────────────────────────────────────────
 // Helper Functions
@@ -943,8 +944,7 @@ export function app(probotApp: Probot): void {
     // Passing conclusions don't need immediate merge-readiness evaluation — other checks may
     // still be running, so isCIPassing() would return false and remove the label prematurely.
     // check_suite.completed fires once the full suite finishes and handles the positive case.
-    const PASSING_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
-    const skipMergeReadiness = PASSING_CONCLUSIONS.has(context.payload.check_run.conclusion ?? "");
+    const skipMergeReadiness = CHECK_RUN_PASSING_CONCLUSIONS.has(context.payload.check_run.conclusion ?? "");
 
     try {
       const appId = getAppId();
