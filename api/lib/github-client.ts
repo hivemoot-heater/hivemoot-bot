@@ -231,9 +231,7 @@ export class IssueOperations {
   }
 
   /**
-   * Remove a label from an issue.
-   *
-   * On 404 (canonical name not found), falls back to removing legacy aliases
+   * Remove a label from an issue. 404 is treated as a no-op (label already absent).
    */
   async removeLabel(ref: IssueRef, label: string): Promise<void> {
     try {
